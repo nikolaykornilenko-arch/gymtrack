@@ -123,6 +123,19 @@ input:focus{outline:none;border-color:var(--acc)}
 .mi.on{color:var(--acc);background:rgba(255,128,26,.12)}
 .mi.on svg{color:var(--acc)}
 .mi.on::before{content:"";position:absolute;left:-16px;top:10px;bottom:10px;width:3px;border-radius:2px;background:var(--acc)}
+.jt{width:100%;border-collapse:collapse;font-size:14px}
+.jt th,.jt td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.jt th{color:var(--mute);font-weight:600;font-size:12px}
+.tblwrap{overflow-x:auto}
+.jstats{display:flex;gap:10px;margin:8px 0}
+.jstats div{flex:1;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.jstats span{display:block;color:var(--mute);font-size:12px}
+.jstats b{font-size:20px}
+.jw{padding:6px 0;border-bottom:1px solid var(--line);font-size:14px}
+.pain{color:var(--bad);font-size:12px}
+.jrow{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:8px;color:var(--text);text-align:left}
+.jchips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.jsearch{width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:12px;text-align:left}
 .dfoot{margin-top:auto;padding:14px 12px 0;border-top:1px solid var(--line);color:var(--mute);font-size:14px}
 </style>
 </head>
@@ -260,6 +273,8 @@ async function sbWriteState(){
 }
 
 async function boot(){
+  const rec = parseRecovery();
+  if(rec){ RECOVERY = rec; READY = true; renderApp(); return; }
   let local = null, dirty = false;
   try { const d = JSON.parse(localStorage.getItem(KEY)); if(d) local = d; } catch(e){}
   try { dirty = localStorage.getItem(KEY+"_dirty") === "1"; } catch(e){}
@@ -287,6 +302,54 @@ async function doAuth(mode){
     ui.toast = ""; await boot();
   } catch(e){ ui.toast = "Не вдалося: " + e.message; renderApp(); }
 }
+let RECOVERY = null;
+async function sbRequest(method, path, token, body){
+  const h = { "apikey":SB_KEY, "Content-Type":"application/json" };
+  if(token) h.Authorization = "Bearer " + token;
+  const r = await fetch(SB_URL + path, { method, headers:h, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(j.error_description || j.msg || j.error || ("HTTP " + r.status));
+  return j;
+}
+async function doRecover(){
+  const email = ((document.getElementById("lEmail")||{}).value||"").trim();
+  ui.lEmail = email;
+  if(!email){ ui.toast = "Введи email, на який створено акаунт."; renderApp(); return; }
+  const redirect = encodeURIComponent(location.origin + location.pathname);
+  try {
+    await sbRequest("POST", "/auth/v1/recover?redirect_to=" + redirect, null, { email });
+  } catch(e){ /* навмисно не показуємо, чи існує акаунт */ }
+  ui.toast = "Якщо такий акаунт є, лист для відновлення відправлено на пошту.";
+  renderApp();
+}
+function parseRecovery(){
+  const h = location.hash || "";
+  if(h.indexOf("type=recovery") < 0) return null;
+  const q = new URLSearchParams(h.slice(1));
+  const at = q.get("access_token");
+  if(!at) return null;
+  history.replaceState(null, "", location.pathname + location.search);
+  return { access_token:at, refresh_token:q.get("refresh_token")||"", expires_at: Date.now()/1000 + (+q.get("expires_in") || 3600) };
+}
+function setPassHtml(){
+  return `<header><div class="top"><h1>GymTrack</h1></div></header><main>
+  <div class="ex" style="margin-top:12px">
+    <p style="margin:0 0 10px;color:var(--mute)">Введи новий пароль (мінімум 6 символів).</p>
+    <input id="nPass" type="password" placeholder="Новий пароль" autocomplete="new-password" style="font-size:16px">
+    <button class="btn" data-act="setpass">Зберегти пароль</button>
+    <div style="margin-top:10px;color:var(--mute)">${ui.toast||""}</div>
+  </div></main>`;
+}
+async function doSetPass(){
+  const pass = ((document.getElementById("nPass")||{}).value||"");
+  if(pass.length < 6){ ui.toast = "Пароль має бути мінімум 6 символів."; renderApp(); return; }
+  try {
+    await sbRequest("PUT", "/auth/v1/user", RECOVERY.access_token, { password:pass });
+    const u = await sbRequest("GET", "/auth/v1/user", RECOVERY.access_token);
+    setSess({ ...RECOVERY, user_id:u.id, email:u.email });
+    RECOVERY = null; ui.toast = "Пароль змінено."; READY = false; await boot();
+  } catch(e){ ui.toast = "Не вдалося: " + e.message; renderApp(); }
+}
 function loginHtml(){
   return `<header><div class="top"><h1>GymTrack</h1></div></header><main>
   <div class="ex" style="margin-top:12px">
@@ -295,6 +358,7 @@ function loginHtml(){
     <input id="lPass" type="password" placeholder="Пароль (мінімум 6 символів)" autocomplete="current-password" style="margin-top:8px;font-size:16px">
     <button class="btn" data-act="login">Увійти</button>
     <button class="btn ghost" data-act="signup">Створити акаунт</button>
+    <button class="chip" data-act="recover" style="margin-top:10px;width:100%">Забули пароль?</button>
     <div style="margin-top:10px;color:var(--mute)">${ui.toast||""}</div>
   </div></main>`;
 }
@@ -321,7 +385,7 @@ function setE(k, patch){
   const p = parseK(k);
   let e = findE(p.wk,p.day,p.ex,p.type,p.no);
   if(!e){
-    e = { ...p, weight:null, reps:null, rpe:null, pain:false, painNote:"", note:"", manual:false, reason:"" };
+    e = { ...p, weight:null, reps:null, rpe:null, pain:false, painNote:"", note:"", manual:false, reason:"", date:new Date().toISOString() };
     S.entries.push(e);
   }
   Object.assign(e, patch);
@@ -529,6 +593,7 @@ function startHtml(){
 
 function renderApp(){
   if(!READY){ $app.innerHTML = '<main><p class="paused">Завантаження...</p></main>'; return; }
+  if(RECOVERY){ $app.innerHTML = setPassHtml(); return; }
   if(!SESS){ $app.innerHTML = loginHtml(); return; }
   if(!S.started){ $app.innerHTML = startHtml(); return; }
   if(ui.screen!=="home"){ $app.innerHTML = screenHtml(); return; }
@@ -603,14 +668,116 @@ function settingsBody(){
     <p class="sub">Записів: ${S.entries.length} · закритих тижнів: ${Object.keys(S.closed).length} · сховище: ${storage}.</p>
     <button class="btn ghost" data-act="exportJson">Експорт JSON (резервна копія)</button>
     <h3>Застосунок</h3>
-    <p class="sub">GymTrack, версія 0.2 (етап 2: меню та навігація).</p>`;
+    <p class="sub">GymTrack, версія 0.3 (журнал досягнень).</p>`;
 }
+
+/* ---------- журнал досягнень: похідний вигляд над entries, нових даних не створює ---------- */
+const WDATE = wk => (S.closed[wk] && S.closed[wk].date) ? new Date(S.closed[wk].date) : null;
+const fmtD = d => d ? d.toLocaleDateString("uk-UA",{day:"2-digit",month:"2-digit",year:"numeric"}) : "";
+const entryDate = e => e.date ? new Date(e.date) : WDATE(e.wk);
+function journalSets(ex){
+  return S.entries
+    .filter(e => e.ex===ex && e.type==="work" && (num(e.weight)!==null || num(e.reps)!==null))
+    .map(e => ({ wk:e.wk, day:e.day, w:num(e.weight), r:num(e.reps), pain:!!e.pain, date:entryDate(e) }))
+    .sort((a,b) => (a.wk-b.wk) || (DAYS.indexOf(a.day)-DAYS.indexOf(b.day)));
+}
+function journalExercises(){
+  const ids = [...new Set(S.entries.filter(e => e.type==="work").map(e => e.ex))];
+  return ids.map(ex => {
+    const sets = journalSets(ex);
+    const best = sets.filter(s => s.w!==null).reduce((b,s) => (!b || s.w>b.w || (s.w===b.w && (s.r||0)>(b.r||0))) ? s : b, null);
+    return { ex, sets, best, weeks:new Set(sets.map(s => s.wk)).size,
+      name: LIB[ex] ? LIB[ex].n : ex, en: LIB[ex] ? LIB[ex].en : "", group: LIB[ex] ? LIB[ex].g : "" };
+  }).filter(x => x.sets.length).sort((a,b) => ((b.best?b.best.w:0) - (a.best?a.best.w:0)) || a.name.localeCompare(b.name));
+}
+function weightSteps(sets){
+  const m = new Map();
+  sets.forEach(s => {
+    if(s.w===null) return;
+    const c = m.get(s.w);
+    if(!c) m.set(s.w, { w:s.w, firstWk:s.wk, first:s.date, bestR:s.r, sessions:1 });
+    else { c.sessions++; if((s.r||0)>(c.bestR||0)) c.bestR = s.r; }
+  });
+  return [...m.values()].sort((a,b) => a.w-b.w);
+}
+function weekMax(sets){
+  const m = {};
+  sets.forEach(s => { if(s.w!==null && (m[s.wk]===undefined || s.w>m[s.wk])) m[s.wk] = s.w; });
+  return Object.keys(m).map(k => ({ wk:+k, w:m[k] })).sort((a,b) => a.wk-b.wk);
+}
+function chartSvg(pts){
+  if(pts.length<2) return `<p class="sub">Для графіка потрібно щонайменше два тижні з записами.</p>`;
+  const W=320, H=130, P=26;
+  const ws = pts.map(p => p.w), lo = Math.min(...ws), hi = Math.max(...ws), span = (hi-lo) || 1;
+  const x = i => P + i*(W-2*P)/(pts.length-1);
+  const y = v => (H-P) - (v-lo)/span*(H-2*P-8);
+  const path = pts.map((p,i) => `${i?"L":"M"}${x(i).toFixed(1)} ${y(p.w).toFixed(1)}`).join(" ");
+  const dots = pts.map((p,i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.w).toFixed(1)}" r="3.5" fill="#FF801A"/><text x="${x(i).toFixed(1)}" y="${H-6}" font-size="10" fill="#85858F" text-anchor="middle">${p.wk}</text>`).join("");
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Графік ваги по тижнях">
+    <path d="${path}" fill="none" stroke="#FF801A" stroke-width="2"/>${dots}
+    <text x="0" y="${y(hi)+3}" font-size="10" fill="#85858F">${fmt(hi)}</text>
+    <text x="0" y="${y(lo)+3}" font-size="10" fill="#85858F">${fmt(lo)}</text></svg>`;
+}
+function journalListHtml(){
+  const list = journalExercises();
+  const groups = [...new Set(list.map(x => x.group).filter(Boolean))];
+  const g = ui.jg || null;
+  const rows = list.map(J => {
+    const hidden = g && J.group!==g;
+    const best = J.best ? `${fmt(J.best.w)} кг${J.best.r!==null ? " × "+J.best.r : ""}` : "—";
+    return `<button class="jrow" data-act="jopen" data-ex="${esc(J.ex)}" data-jn="${esc((J.name+" "+J.en+" "+J.group).toLowerCase())}" data-g="${esc(J.group)}" style="${hidden?"display:none":""}">
+      <span><b>${esc(J.name)}</b><br><small class="sub">${esc(GROUPS[J.group]||"")} · тижнів: ${J.weeks}</small></span>
+      <span style="text-align:right"><small class="sub">максимум</small><br><b>${best}</b></span></button>`;
+  }).join("");
+  const chips = `<div class="jchips"><button class="chip${!g?" on":""}" data-act="jg" data-g="">Усі</button>${groups.map(k => `<button class="chip${g===k?" on":""}" data-act="jg" data-g="${k}">${GROUPS[k]||k}</button>`).join("")}</div>`;
+  return `<input class="jsearch" data-jsearch placeholder="Пошук вправи" style="font-size:16px;margin-bottom:8px">${chips}
+    ${list.length ? rows : `<p class="sub">Журнал порожній. Він заповнюється з тренувань, коли ти вводиш вагу і повторення.</p>`}`;
+}
+function analyticsHtml(){
+  const list = journalExercises();
+  if(!list.length) return `<p class="sub">Даних ще немає.</p>`;
+  const rows = list.map(J => {
+    const f = J.sets.find(s => s.w!==null);
+    const start = f ? f.w : null, max = J.best ? J.best.w : null;
+    const d = f ? (f.date ? fmtD(f.date) : "тиждень "+f.wk) : "—";
+    const diff = (start!==null && max!==null) ? max-start : null;
+    const pct = (diff!==null && start) ? Math.round(diff/start*100) : null;
+    return `<tr><td>${esc(J.name)}</td><td>${d}</td><td>${start!==null?fmt(start):"—"}</td><td>${max!==null?fmt(max):"—"}</td><td>${diff!==null?(diff>0?"+":"")+fmt(diff):"—"}</td><td>${pct!==null?pct+"%":"—"}</td></tr>`;
+  }).join("");
+  return `<p class="sub">Дата початку - день закриття тижня, в якому вперше записано вагу. Для нових записів використовується точна дата.</p>
+    <div class="tblwrap"><table class="jt"><thead><tr><th>Вправа</th><th>Початок</th><th>Старт, кг</th><th>Макс, кг</th><th>Приріст</th><th>%</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function journalDetailHtml(ex){
+  const J = journalExercises().find(x => x.ex===ex);
+  if(!J) return `<p class="sub">Вправу не знайдено.</p>`;
+  const steps = weightSteps(J.sets), pts = weekMax(J.sets);
+  const byWk = {};
+  J.sets.forEach(s => { (byWk[s.wk] = byWk[s.wk] || []).push(s); });
+  return `<button class="chip" data-act="jback">← До журналу</button>
+    <h3 style="margin-top:12px">${esc(J.name)}</h3>
+    <p class="sub">${esc(GROUPS[J.group]||"")} · ${esc(J.en)}</p>
+    <div class="jstats"><div><span>Найбільша вага</span><b>${J.best ? fmt(J.best.w)+" кг" : "—"}</b></div><div><span>Тижнів із записами</span><b>${J.weeks}</b></div></div>
+    <h4>Прогресія ваги, від меншої до більшої</h4>
+    <div class="tblwrap"><table class="jt"><thead><tr><th>Вага, кг</th><th>Найкраще повт.</th><th>Вперше</th><th>Підходів</th></tr></thead><tbody>
+    ${steps.map(s => `<tr><td>${fmt(s.w)}</td><td>${s.bestR!==null?s.bestR:"—"}</td><td>${s.first?fmtD(s.first):"тиждень "+s.firstWk}</td><td>${s.sessions}</td></tr>`).join("")}
+    </tbody></table></div>
+    <h4>Графік максимальної ваги по тижнях</h4>${chartSvg(pts)}
+    <h4>Історія по тижнях</h4>
+    ${Object.keys(byWk).map(k => `<div class="jw"><b>Тиждень ${k}</b> ${byWk[k].map(s => `${s.w!==null?fmt(s.w):"—"} × ${s.r!==null?s.r:"—"}`).join(" · ")}${byWk[k].some(s => s.pain) ? ' <span class="pain">біль</span>' : ""}</div>`).join("")}`;
+}
+function journalHtml(){
+  if(ui.jex) return journalDetailHtml(ui.jex);
+  const t = ui.jtab || "list";
+  const tabs = `<div class="jchips"><button class="chip${t==="list"?" on":""}" data-act="jtab" data-t="list">Вправи</button><button class="chip${t==="stat"?" on":""}" data-act="jtab" data-t="stat">Аналітика</button></div>`;
+  return tabs + (t==="stat" ? analyticsHtml() : journalListHtml());
+}
+
 function screenHtml(){
   const s = ui.screen;
   const titles = { program:"Моя програма", journal:"Журнал досягнень", stats:"Статистика", settings:"Налаштування" };
   let body = "";
   if(s==="program") body = programBody();
-  else if(s==="journal") body = `<p class="sub">Журнал досягнень з'явиться на наступному етапі: історія вправ, рекорди, пошук і імпорт.</p>`;
+  else if(s==="journal") body = journalHtml();
   else if(s==="stats") body = `<p class="sub">Статистика ще не реалізована. Розділ з'явиться пізніше.</p>`;
   else if(s==="settings") body = settingsBody();
   return `<header><div class="top"><div style="display:flex;align-items:center;gap:12px">${burgerBtn()}<h1>${titles[s] || "GymTrack"}</h1></div></div></header><main>${body}</main>`;
@@ -770,10 +937,16 @@ document.addEventListener("click", e => {
       }
       break;
     case "saveNow": saveNow(); break;
+    case "jopen": ui.jex = t.dataset.ex; renderApp(); window.scrollTo(0,0); break;
+    case "jback": ui.jex = null; renderApp(); window.scrollTo(0,0); break;
+    case "jtab": ui.jtab = t.dataset.t; renderApp(); break;
+    case "jg": ui.jg = t.dataset.g || null; renderApp(); break;
     case "login": doAuth("login"); break;
     case "signup": doAuth("signup"); break;
+    case "recover": doRecover(); break;
+    case "setpass": doSetPass(); break;
     case "menu": openMenu(); break;
-    case "go": ui.screen = t.dataset.s; ui.view = null; closeMenu(); renderApp(); window.scrollTo(0,0); break;
+    case "go": ui.screen = t.dataset.s; ui.view = null; ui.jex = null; closeMenu(); renderApp(); window.scrollTo(0,0); break;
     case "exportJson": exportData(); break;
     case "closeOv": closeOv(); break;
   }
@@ -829,6 +1002,15 @@ document.addEventListener("input", e => {
   if(f==="weight"){ const v = num(t.value); setE(k, { weight:v, manual: weightManual(k, v) }); }
   else if(f==="reps"){ setE(k, { reps: num(t.value) }); }
   else { setE(k, { [f]: t.value }); }
+});
+document.addEventListener("input", e => {
+  const t = e.target;
+  if(!t.dataset || t.dataset.jsearch===undefined) return;
+  const q = t.value.trim().toLowerCase();
+  document.querySelectorAll("[data-jn]").forEach(el => {
+    const g = ui.jg || null;
+    el.style.display = (el.dataset.jn.includes(q) && (!g || el.dataset.g===g)) ? "" : "none";
+  });
 });
 document.addEventListener("visibilitychange", () => { if(document.visibilityState === "hidden"){ localMirror(); flushDb(); } });
 window.addEventListener("pagehide", () => { localMirror(); flushDb(); });

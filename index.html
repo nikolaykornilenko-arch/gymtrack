@@ -198,7 +198,8 @@ const STAT = { done:"Все зроблено", short:"Не вистачило", 
 
 /* ---------- стан ---------- */
 let S = defaultState();
-let READY = false, DB_MODE = "local", DB_ERR = false, dbQueue = Promise.resolve(), dbDirty = false;
+let READY = false, DB_MODE = "local", DB_ERR = false, dbQueue = Promise.resolve(), dbDirty = false, LOADED = false;
+const isDirtyLocal = () => { try { return localStorage.getItem(KEY+"_dirty") === "1"; } catch(e){ return false; } };
 const UNDO_KEY = KEY + "_undo";
 const ui = { day:"Пн", view:null, toast:"", close:null, screen:"home", undo: (()=>{ try { return localStorage.getItem(UNDO_KEY); } catch(e){ return null; } })() };
 function setUndo(v){
@@ -222,14 +223,14 @@ let dbTimer = null;
 function queueDbWrite(){ if(!SESS) return; clearTimeout(dbTimer); dbTimer = setTimeout(flushDb, 400); }
 function flushDb(){
   clearTimeout(dbTimer);
-  if(!SESS || dbDirty) return;
+  if(!SESS || !LOADED || dbDirty || !isDirtyLocal()) return;
   dbDirty = true;
   dbQueue = dbQueue.then(async () => {
     dbDirty = false;
     const was = DB_ERR;
     try {
       await sbWriteState();
-      DB_ERR = false; setDirty(false);
+      DB_ERR = false; DB_MODE = "cloud"; setDirty(false);
     } catch(e){ DB_ERR = true; console.warn(e); }
     if(was !== DB_ERR && READY) renderApp();
   });
@@ -253,7 +254,12 @@ async function sbSignUp(email, pass){
 async function sbToken(){
   if(!SESS) throw new Error("немає входу");
   if(SESS.expires_at - 60 > Date.now()/1000) return SESS.access_token;
-  setSess(toSess(await sbAuth("token?grant_type=refresh_token", { refresh_token:SESS.refresh_token })));
+  try {
+    setSess(toSess(await sbAuth("token?grant_type=refresh_token", { refresh_token:SESS.refresh_token })));
+  } catch(e){
+    if(!(e instanceof TypeError)) setSess(null); // сервер відхилив вхід: треба увійти знову
+    throw new Error(SESS ? "немає зв'язку з сервером" : "сесія закінчилась, увійди знову");
+  }
   return SESS.access_token;
 }
 async function sbRest(method, qs, body){
@@ -279,11 +285,20 @@ async function boot(){
   try { const d = JSON.parse(localStorage.getItem(KEY)); if(d) local = d; } catch(e){}
   try { dirty = localStorage.getItem(KEY+"_dirty") === "1"; } catch(e){}
   if(!SESS){ READY = true; renderApp(); return; }
-  let remote = null;
+  let remote = null, readOk = false;
   try {
     remote = await withTimeout(sbReadState(), 10000);
-    DB_MODE = "cloud"; DB_ERR = false;
-  } catch(e){ console.warn(e); DB_MODE = "local"; DB_ERR = true; }
+    DB_MODE = "cloud"; DB_ERR = false; readOk = true;
+  } catch(e){
+    console.warn(e); DB_MODE = "local"; DB_ERR = true;
+    if(!SESS){ ui.toast = "Сесія закінчилась. Увійди знову. Твої записи збережено на телефоні."; READY = true; renderApp(); return; }
+  }
+  LOADED = readOk;
+  if(!readOk){
+    // Хмара не відповіла: показуємо локальну копію, але нічого не пишемо, щоб не затерти дані в хмарі
+    S = (local && (local.started || (local.entries||[]).length)) ? local : defaultState();
+    READY = true; renderApp(); return;
+  }
   if(local && dirty){ S = local; localMirror(); queueDbWrite(); }
   else if(remote){ S = remote; localMirror(); }
   else if(local){ S = local; localMirror(); queueDbWrite(); }
@@ -595,6 +610,7 @@ function renderApp(){
   if(!READY){ $app.innerHTML = '<main><p class="paused">Завантаження...</p></main>'; return; }
   if(RECOVERY){ $app.innerHTML = setPassHtml(); return; }
   if(!SESS){ $app.innerHTML = loginHtml(); return; }
+  if(!LOADED && !S.started){ $app.innerHTML = `<header><div class="top"><h1>GymTrack</h1></div></header><main><div class="ex" style="margin-top:12px"><p style="margin:0 0 10px;color:var(--mute)">Не вдалося завантажити дані з хмари. Нічого не змінено, щоб не затерти записи.</p><button class="btn" data-act="retry">Спробувати ще</button></div></main>`; return; }
   if(!S.started){ $app.innerHTML = startHtml(); return; }
   if(ui.screen!=="home"){ $app.innerHTML = screenHtml(); return; }
   const w = viewWk(), b = blkObj(w), isCur = w===S.cur;
@@ -603,6 +619,7 @@ function renderApp(){
     <div class="wl">Блок ${blk(w)}, тиждень ${w} з 12 · ${b.name}</div>`;
   if(ui.toast) h += `<div class="toast">${esc(ui.toast)}</div>`;
   if(DB_MODE!=="cloud") h += '<div class="banner">Дані зберігаються тільки в цьому браузері: хмара недоступна.</div>';
+  if(SESS && !LOADED) h += '<div class="banner warnb">Хмара не відповіла, запис у хмару вимкнено, щоб не затерти дані. Перезапусти застосунок, коли є інтернет.</div>';
   if(DB_ERR) h += '<div class="banner warnb">Не вдалося зберегти в хмару. Перевір інтернет, запис збережеться при наступній зміні.</div>';
   if(ui.undo) h += `<div class="banner">Тиждень закрито. <button class="chip" data-act="undo">Відмінити закриття</button></div>`;
   if(!isCur) h += `<div class="banner">Минулий тиждень. Записи можна виправити, але поточні цілі вони не змінюють. <button class="chip" data-act="goCur">До поточного</button></div>`;
@@ -667,6 +684,15 @@ function settingsBody(){
   return `<h3>Дані</h3>
     <p class="sub">Записів: ${S.entries.length} · закритих тижнів: ${Object.keys(S.closed).length} · сховище: ${storage}.</p>
     <button class="btn ghost" data-act="exportJson">Експорт JSON (резервна копія)</button>
+    <h3>Відновлення</h3>
+    <p class="sub">Вибери файл резервної копії (JSON), щоб замінити дані на цьому пристрої і в хмарі.</p>
+    <input type="file" accept="application/json,.json" data-import style="color:var(--text);font-size:14px">
+    <p class="sub" style="margin-top:12px">Або встав текст резервної копії сюди:</p>
+    <textarea id="restoreTxt" placeholder="Встав сюди текст JSON" style="width:100%;min-height:90px;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px;font-size:13px"></textarea>
+    <button class="btn ghost" data-act="restoreText">Відновити з тексту</button>
+    <h3>Акаунт</h3>
+    <p class="sub">${SESS ? "Увійшов як " + esc(SESS.email) + "." : "Не увійшов."} Якщо хмара не зберігає, вийди і увійди знову.</p>
+    <button class="btn ghost" data-act="logout">Вийти з акаунта</button>
     <h3>Застосунок</h3>
     <p class="sub">GymTrack, версія 0.3 (журнал досягнень).</p>`;
 }
@@ -944,6 +970,9 @@ document.addEventListener("click", e => {
     case "login": doAuth("login"); break;
     case "signup": doAuth("signup"); break;
     case "recover": doRecover(); break;
+    case "retry": READY = false; renderApp(); boot(); break;
+    case "restoreText": applyBackup((document.getElementById("restoreTxt")||{}).value||""); break;
+    case "logout": setSess(null); DB_ERR = false; ui.toast = "Ти вийшов. Увійди знову, щоб продовжити."; renderApp(); break;
     case "setpass": doSetPass(); break;
     case "menu": openMenu(); break;
     case "go": ui.screen = t.dataset.s; ui.view = null; ui.jex = null; closeMenu(); renderApp(); window.scrollTo(0,0); break;
@@ -1011,6 +1040,23 @@ document.addEventListener("input", e => {
     const g = ui.jg || null;
     el.style.display = (el.dataset.jn.includes(q) && (!g || el.dataset.g===g)) ? "" : "none";
   });
+});
+function applyBackup(text){
+  try {
+    const d = JSON.parse(String(text).trim());
+    if(!d || !Array.isArray(d.entries)) throw new Error("це не резервна копія GymTrack");
+    if(!confirm("Замінити поточні дані даними з резервної копії? Поточні записи буде перезаписано.")) return;
+    S = Object.assign(defaultState(), d);
+    LOADED = true; READY = true;
+    setDirty(true); localMirror(); queueDbWrite();
+    ui.toast = "Дані відновлено. Перевір записи та натисни «Зберегти зараз»."; ui.screen = "home";
+    renderApp(); window.scrollTo(0,0);
+  } catch(err){ ui.toast = "Не вдалося відновити: " + err.message; renderApp(); }
+}
+document.addEventListener("change", async e => {
+  const t = e.target;
+  if(!t.dataset || t.dataset.import===undefined || !t.files || !t.files[0]) return;
+  applyBackup(await t.files[0].text());
 });
 document.addEventListener("visibilitychange", () => { if(document.visibilityState === "hidden"){ localMirror(); flushDb(); } });
 window.addEventListener("pagehide", () => { localMirror(); flushDb(); });

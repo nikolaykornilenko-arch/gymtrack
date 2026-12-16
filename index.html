@@ -895,7 +895,8 @@ function exportData(){
   const text = JSON.stringify(payload, null, 2);
   openOv(`<h2>Резервна копія</h2>
     <p class="sub">Натисни всередині поля, виділи весь текст і скопіюй. Збережи в Нотатки або Файли.</p>
-    <textarea class="cm" style="height:260px;font-size:12px" readonly onfocus="this.select()">${esc(text)}</textarea>
+    <textarea id="bkTxt" class="cm" style="height:260px;font-size:12px" readonly>${esc(text)}</textarea>
+    <button class="btn" data-act="copyBackup" id="copyBtn">Копіювати все</button>
     <button class="btn ghost" data-act="closeOv">Закрити</button>`);
 }
 
@@ -963,6 +964,22 @@ document.addEventListener("click", e => {
       }
       break;
     case "saveNow": saveNow(); break;
+    case "copyBackup": {
+      const ta = document.getElementById("bkTxt"), btn = document.getElementById("copyBtn");
+      const txt = ta ? ta.value : "";
+      const done = () => { if(btn){ btn.textContent = "Скопійовано ✓"; } };
+      const fallback = () => {
+        if(!ta) return;
+        ta.removeAttribute("readonly"); ta.focus(); ta.select(); ta.setSelectionRange(0, txt.length);
+        let ok = false; try { ok = document.execCommand("copy"); } catch(e){}
+        ta.setAttribute("readonly", "");
+        if(ok) done(); else if(btn) btn.textContent = "Виділи текст вручну і скопіюй";
+      };
+      if(navigator.clipboard && navigator.clipboard.writeText){
+        navigator.clipboard.writeText(txt).then(done, fallback);
+      } else fallback();
+      break;
+    }
     case "jopen": ui.jex = t.dataset.ex; renderApp(); window.scrollTo(0,0); break;
     case "jback": ui.jex = null; renderApp(); window.scrollTo(0,0); break;
     case "jtab": ui.jtab = t.dataset.t; renderApp(); break;

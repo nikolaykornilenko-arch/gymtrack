@@ -1043,7 +1043,11 @@ document.addEventListener("input", e => {
 });
 function applyBackup(text){
   try {
-    const d = JSON.parse(String(text).trim());
+    let txt = String(text).trim();
+    const a = txt.indexOf("{"), b = txt.lastIndexOf("}");
+    if(a >= 0 && b > a) txt = txt.slice(a, b+1); // прибираємо зайвий текст навколо JSON
+    let d = JSON.parse(txt);
+    if(d && d.state && !Array.isArray(d.entries)) d = d.state; // формат з обгорткою {v, savedAt, state}
     if(!d || !Array.isArray(d.entries)) throw new Error("це не резервна копія GymTrack");
     if(!confirm("Замінити поточні дані даними з резервної копії? Поточні записи буде перезаписано.")) return;
     S = Object.assign(defaultState(), d);

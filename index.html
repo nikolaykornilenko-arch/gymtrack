@@ -694,7 +694,7 @@ function settingsBody(){
     <p class="sub">${SESS ? "Увійшов як " + esc(SESS.email) + "." : "Не увійшов."} Якщо хмара не зберігає, вийди і увійди знову.</p>
     <button class="btn ghost" data-act="logout">Вийти з акаунта</button>
     <h3>Застосунок</h3>
-    <p class="sub">GymTrack, версія 0.3 (журнал досягнень).</p>`;
+    <p class="sub">GymTrack, версія 0.4 (відновлення з експорту).</p>`;
 }
 
 /* ---------- журнал досягнень: похідний вигляд над entries, нових даних не створює ---------- */
@@ -1049,7 +1049,8 @@ function applyBackup(text){
     let d = JSON.parse(txt);
     if(d && d.data && typeof d.data === "object" && !Array.isArray(d.entries)) d = d.data; // формат експорту {app, schema, exportedAt, data}
     if(d && d.state && !Array.isArray(d.entries)) d = d.state; // формат з обгорткою {v, savedAt, state}
-    if(!d || !Array.isArray(d.entries)) throw new Error("це не резервна копія GymTrack");
+    if(!d || typeof d !== "object" || !("cur" in d || "closed" in d || "entries" in d)) throw new Error("це не резервна копія GymTrack");
+    if(!Array.isArray(d.entries)) d.entries = [];
     if(!confirm("Замінити поточні дані даними з резервної копії? Поточні записи буде перезаписано.")) return;
     S = Object.assign(defaultState(), d);
     LOADED = true; READY = true;

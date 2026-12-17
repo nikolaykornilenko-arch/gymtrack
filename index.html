@@ -10,7 +10,7 @@
 :root{--bg:#101013;--card:#19191E;--card2:#24242A;--line:#26262D;--text:#F5F5F7;--mute:#85858F;--acc:#FF801A;--ok:#2ecc71;--warn:#f1c40f;--bad:#e74c3c}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,system-ui,"Segoe UI",Roboto,sans-serif}
-body{padding-bottom:40px}
+body{padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 .hidden{display:none!important}
 header{position:sticky;top:0;z-index:5;background:var(--bg);padding:14px 16px 10px;border-bottom:1px solid var(--line)}
 .top{display:flex;justify-content:space-between;align-items:center}
@@ -62,7 +62,15 @@ input:focus{outline:none;border-color:var(--acc)}
 .btn{display:block;width:100%;padding:16px;border-radius:12px;border:none;font-size:17px;font-weight:700;background:var(--acc);color:#000;margin:10px 0 0}
 .btn.ghost{background:var(--card);color:var(--text);border:1px solid var(--line)}
 .btn:disabled{opacity:.4}
-.bottom{position:sticky;bottom:0;background:var(--bg);padding:10px 0 4px}
+.weekclose{margin-top:14px}
+.svst{font-size:13px;font-weight:600;white-space:nowrap}
+.svst.ok{color:var(--ok)}
+.svst.warn{color:var(--warn)}
+.svst.bad{color:var(--bad)}
+.svst.mute{color:var(--mute)}
+.bnav{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;background:var(--bg);border-top:1px solid var(--line);padding:6px 4px calc(6px + env(safe-area-inset-bottom))}
+.bn{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;color:var(--mute);font-size:11px;font-weight:600;padding:4px 0}
+.bn.on{color:var(--acc)}
 .ov{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:flex-end;z-index:20}
 .sheet{width:100%;max-height:88vh;overflow:auto;background:var(--card);border-radius:18px 18px 0 0;padding:18px 16px 28px}
 .sheet.full{max-height:100vh;height:100vh;border-radius:0}
@@ -218,7 +226,7 @@ let SESS = (()=>{ try { return JSON.parse(localStorage.getItem(SESS_KEY)) || nul
 function setSess(s){ SESS = s; try { if(s) localStorage.setItem(SESS_KEY, JSON.stringify(s)); else localStorage.removeItem(SESS_KEY); } catch(e){} }
 function localMirror(){ try { localStorage.setItem(KEY, JSON.stringify(S)); } catch(e){} }
 function setDirty(v){ try { if(v) localStorage.setItem(KEY+"_dirty","1"); else localStorage.removeItem(KEY+"_dirty"); } catch(e){} }
-function save(){ localMirror(); setDirty(true); queueDbWrite(); }
+function save(){ localMirror(); setDirty(true); queueDbWrite(); paintSaveStatus(); }
 let dbTimer = null;
 function queueDbWrite(){ if(!SESS) return; clearTimeout(dbTimer); dbTimer = setTimeout(flushDb, 400); }
 function flushDb(){
@@ -233,6 +241,7 @@ function flushDb(){
       DB_ERR = false; DB_MODE = "cloud"; setDirty(false);
     } catch(e){ DB_ERR = true; console.warn(e); }
     if(was !== DB_ERR && READY) renderApp();
+    paintSaveStatus();
   });
 }
 function withTimeout(p, ms){ return Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), ms))]); }
@@ -612,11 +621,11 @@ function renderApp(){
   if(!SESS){ $app.innerHTML = loginHtml(); return; }
   if(!LOADED && !S.started){ $app.innerHTML = `<header><div class="top"><h1>GymTrack</h1></div></header><main><div class="ex" style="margin-top:12px"><p style="margin:0 0 10px;color:var(--mute)">Не вдалося завантажити дані з хмари. Нічого не змінено, щоб не затерти записи.</p><button class="btn" data-act="retry">Спробувати ще</button></div></main>`; return; }
   if(!S.started){ $app.innerHTML = startHtml(); return; }
-  if(ui.screen!=="home"){ $app.innerHTML = screenHtml(); return; }
+  if(ui.screen!=="home"){ $app.innerHTML = screenHtml() + bnavHtml(); return; }
   const w = viewWk(), b = blkObj(w), isCur = w===S.cur;
   let h = `<header>
-    <div class="top"><div style="display:flex;align-items:center;gap:12px">${burgerBtn()}<h1>GymTrack</h1></div></div>
-    <div class="wl">Блок ${blk(w)}, тиждень ${w} з 12 · ${b.name}</div>`;
+    <div class="top"><div style="display:flex;align-items:center;gap:12px">${burgerBtn()}<h1>GymTrack</h1></div>${saveStatusHtml()}</div>
+    <div class="wl">Блок ${blk(w)}, тиждень ${w} з 12 · ${b.name} · тренувань виконано: ${progressOf(w).done} з ${progressOf(w).total}</div>`;
   if(ui.toast) h += `<div class="toast">${esc(ui.toast)}</div>`;
   if(DB_MODE!=="cloud") h += '<div class="banner">Дані зберігаються тільки в цьому браузері: хмара недоступна.</div>';
   if(SESS && !LOADED) h += '<div class="banner warnb">Хмара не відповіла, запис у хмару вимкнено, щоб не затерти дані. Перезапусти застосунок, коли є інтернет.</div>';
@@ -637,9 +646,10 @@ function renderApp(){
     if(isCur && !S.finished) h += `<button class="btn ghost" data-act="skipDay" data-day="${ui.day}">${off ? "Скасувати пропуск дня" : "Позначити пропуск / хворобу на день"}</button>`;
     activeIds(w,ui.day).forEach((ex,i) => { h += exCard(w,ui.day,ex,i,isCur,off); });
   }
-  if(isCur && !S.finished) h += `<div class="bottom"><button class="btn ghost" data-act="saveNow">Зберегти зараз</button><button class="btn" data-act="closeWeek">Завершити тиждень ${w}</button></div>`;
-  h += `</main>`;
+  if(ui.day==="Пт" && isCur && !S.finished) h += `<div class="weekclose"><button class="btn" data-act="closeWeek">Завершити тиждень ${w}</button></div>`;
+  h += `</main>${bnavHtml()}`;
   $app.innerHTML = h;
+  paintSaveStatus();
 }
 
 /* ---------- меню та екрани ---------- */
@@ -651,6 +661,47 @@ const NAV = [
   ["settings","Налаштування",'<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>']
 ];
 const svgI = p => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+const BNAV = [
+  ["home","Головна",NAV[0][2]],
+  ["program","Програма",NAV[1][2]],
+  ["journal","Досягнення",NAV[2][2]],
+  ["stats","Статистика",NAV[3][2]]
+];
+function bnavHtml(){
+  return `<nav class="bnav">${BNAV.map(([id,label,p]) => `<button class="bn${ui.screen===id?" on":""}" data-act="go" data-s="${id}">${svgI(p)}<span>${label}</span></button>`).join("")}</nav>`;
+}
+/* скільки тренувань тижня повністю заповнено (середа на паузі, пропущені дні не рахуються як виконані) */
+function progressOf(w){
+  const trainDays = DAYS.filter(d => !PLAN[d].paused);
+  let done = 0;
+  trainDays.forEach(d => {
+    if(dayOff(w,d)) return;
+    const ok = activeIds(w,d).every(ex => {
+      const sc = setsOf(w,ex);
+      for(let i=1;i<=sc.work;i++){
+        const e = entryFor([w,d,ex,"work",i].join("|"));
+        if(!e || e.weight==null || e.reps==null) return false;
+      }
+      return true;
+    });
+    if(ok) done++;
+  });
+  return { done, total: trainDays.length };
+}
+function saveState(){
+  if(SESS && !LOADED) return ["Не завантажено", "warn"];
+  if(DB_ERR) return ["Не збережено", "bad"];
+  if(DB_MODE!=="cloud") return ["На пристрої", "warn"];
+  if(dbDirty || isDirtyLocal()) return ["Збереження...", "mute"];
+  return ["Збережено", "ok"];
+}
+function saveStatusHtml(){ const [t,c] = saveState(); return `<span class="svst ${c}" id="svst">${t}</span>`; }
+function paintSaveStatus(){
+  const el = document.getElementById("svst");
+  if(!el) return;
+  const [t,c] = saveState();
+  el.textContent = t; el.className = "svst " + c;
+}
 function burgerBtn(){ return '<button class="burger" data-act="menu" aria-label="Меню"><i></i><i></i><i></i></button>'; }
 function renderMenu(){
   const w = S.cur;
@@ -694,7 +745,7 @@ function settingsBody(){
     <p class="sub">${SESS ? "Увійшов як " + esc(SESS.email) + "." : "Не увійшов."} Якщо хмара не зберігає, вийди і увійди знову.</p>
     <button class="btn ghost" data-act="logout">Вийти з акаунта</button>
     <h3>Застосунок</h3>
-    <p class="sub">GymTrack, версія 0.4 (відновлення з експорту).</p>`;
+    <p class="sub">GymTrack, версія 0.5 (нижня навігація, автозбереження).</p>`;
 }
 
 /* ---------- журнал досягнень: похідний вигляд над entries, нових даних не створює ---------- */
@@ -963,7 +1014,6 @@ document.addEventListener("click", e => {
         setUndo(null); ui.toast = ""; save(); renderApp(); window.scrollTo(0,0);
       }
       break;
-    case "saveNow": saveNow(); break;
     case "copyBackup": {
       const ta = document.getElementById("bkTxt"), btn = document.getElementById("copyBtn");
       const txt = ta ? ta.value : "";
@@ -1023,24 +1073,6 @@ function weightManual(k, v){
   const p = parseK(k), b = blkObj(p.wk), tg = (S.targets[p.wk]||{})[p.ex];
   return !!((b.prog || b.deload) && tg && tg.weight!=null && v!==null && v!==tg.weight);
 }
-/* Явне збереження: зчитує всі поля на екрані і відправляє в хмару */
-function saveFromDom(){
-  document.querySelectorAll("input[data-f][data-k]").forEach(inp => {
-    const f = inp.dataset.f, k = inp.dataset.k;
-    if(inp.value === "" && !entryFor(k)) return;
-    if(f==="weight"){ const v = num(inp.value); setE(k, { weight:v, manual: weightManual(k, v) }); }
-    else if(f==="reps"){ setE(k, { reps: num(inp.value) }); }
-    else { setE(k, { [f]: inp.value }); }
-  });
-  localMirror(); setDirty(true); flushDb();
-}
-function saveNow(){
-  saveFromDom();
-  dbQueue.then(() => {
-    ui.toast = DB_ERR ? "Не вдалося зберегти в хмару. Перевір інтернет." : (DB_MODE==="cloud" ? "Збережено в хмарі" : "Збережено лише на цьому пристрої");
-    renderApp();
-  });
-}
 document.addEventListener("input", e => {
   const t = e.target;
   if(!t.dataset || !t.dataset.f) return;
@@ -1072,7 +1104,7 @@ function applyBackup(text){
     S = Object.assign(defaultState(), d);
     LOADED = true; READY = true;
     setDirty(true); localMirror(); queueDbWrite();
-    ui.toast = "Дані відновлено. Перевір записи та натисни «Зберегти зараз»."; ui.screen = "home";
+    ui.toast = "Дані відновлено. Перевір записи, вони збережуться автоматично."; ui.screen = "home";
     renderApp(); window.scrollTo(0,0);
   } catch(err){ ui.toast = "Не вдалося відновити: " + err.message; renderApp(); }
 }
